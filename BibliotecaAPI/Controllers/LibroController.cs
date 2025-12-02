@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using BibliotecaAPI.Data;
 using BibliotecaAPI.Models;
+using BibliotecaAPI.DTOs;
 
 namespace BibliotecaAPI.Controllers
 {
@@ -20,47 +21,62 @@ namespace BibliotecaAPI.Controllers
     [HttpGet]
     public async Task<ActionResult<IEnumerable<Libro>>> GetLibros()
     {
-      return await _context.Libros.ToListAsync();
+      return await _context.Libros
+      .Where(x => x.Activo)
+      .Include(x => x.Autor)
+      .Include(x => x.Genero)
+      .ToListAsync();
     }
 
     // POST: api/Libro (Agregar un nuevo libro)
     [HttpPost]
-    public async Task<ActionResult<Libro>> PostLibro(Libro model)
+    public async Task<ActionResult<Libro>> PostLibro(LibroDto.InsertLibroDto model)
     {
-      _context.Libros.Add(model);
+    // 1. Validar Autor
+      var autorExiste = await _context.Autores.AnyAsync(x => x.Id == model.id_Autor && x.Activo);
+      if (!autorExiste) return BadRequest("El autor no existe");
+
+      // 2. Validar Género (NUEVO)
+      var generoExiste = await _context.Generos.AnyAsync(x => x.Id == model.id_Genero && x.Activo);
+      if (!generoExiste) return BadRequest("El género no existe");
+
+      // 3. Crear el libro con ambos IDs
+      var libro = new Libro
+      {
+        Titulo = model.Titulo,
+        id_Autor = model.id_Autor,
+        id_Genero = model.id_Genero, 
+        AnioPublicacion = model.AnioPublicacion,
+        EstaPrestado = false
+     };
+
+      _context.Libros.Add(libro);
       await _context.SaveChangesAsync();
 
-      return CreatedAtAction(nameof(GetLibros), new { id = model.Id }, model);
+      return CreatedAtAction(nameof(GetLibros), new { id = libro.Id }, libro);
     }
     [HttpPut("{id}")]
     public async Task<ActionResult>PutLibro(int id, Libro model)
     {
-      // 1. Validación de seguridad: ¿El ID de la URL coincide con el del objeto?
-      if (id != model.Id)
-      {
-        return BadRequest();
-      }
-      // 2. Le decimos a EF: "Oye, este objeto ya existe, pero ha cambiado. Actualízalo."
-      _context.Entry(model).State = EntityState.Modified;
+      // 1. Buscamos el libro REAL en la base de datos
+      var libroExistente = await _context.Libros.FindAsync(id);
 
-      try
+       // 2. Validamos si existe
+      if (libroExistente == null)
       {
-        //Intenta guardar los cambios en la base de datos
-        await _context.SaveChangesAsync();
+        return NotFound();
       }
-      catch (DbUpdateConcurrencyException)
-      {
-        //Si ocurre un error de concurrencia, verifica si el libro existe
-        if (!LibroExists(id))
-        {
-          return NotFound();
-        }
-        else
-        {
-          throw;
-        }
-      }
-      //Retornamos "No Content"(204) para indicar que la actualización fue exitosa pero no hay contenido que devolver
+
+      // 3. ACTUALIZACIÓN MANUAL (Mapeo)
+
+      libroExistente.Titulo = model.Titulo;
+      libroExistente.Autor = model.Autor;
+      libroExistente.AnioPublicacion = model.AnioPublicacion;
+      libroExistente.EstaPrestado = model.EstaPrestado;
+
+
+      await _context.SaveChangesAsync();
+
       return NoContent();
     }
     //Metodo auxiliar para verificar si un libro existe
